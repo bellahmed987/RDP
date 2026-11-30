@@ -2789,6 +2789,9 @@ class _DonationFormState extends State<DonationForm> {
         if (selected.address?.isNotEmpty == true) {
           address.text = selected.address!;
         }
+        if (selected.city?.isNotEmpty == true) {
+          city.text = selected.city!;
+        }
       });
     }
   }
@@ -4315,9 +4318,16 @@ class _VoiceMessageTileState extends State<VoiceMessageTile> {
 }
 
 class PickedLocation {
-  const PickedLocation({required this.point, this.address});
+  const PickedLocation({required this.point, this.address, this.city});
   final ll.LatLng point;
   final String? address;
+  final String? city;
+}
+
+class GeocodedPlace {
+  const GeocodedPlace({this.address, this.city});
+  final String? address;
+  final String? city;
 }
 
 class MapTilerMap {
@@ -4366,8 +4376,10 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
   List<Map<String, dynamic>> searchResults = [];
   bool searching = false;
   bool mapReady = false;
+  bool locating = false;
   String? searchError;
   String? selectedAddress;
+  String? selectedCity;
   bool resolvingAddress = false;
   late ll.LatLng selected = widget.initialLocation ?? fallback;
   late bool hasSelection = widget.initialLocation != null;
@@ -4447,12 +4459,51 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
       searchError = null;
       selectedAddress =
           feature['place_name']?.toString() ?? feature['text']?.toString();
+      selectedCity = _cityFromFeature(feature);
       searchController.text = selectedAddress ?? '';
     });
     if (mapReady) mapController.move(point, 15);
   }
 
-  Future<String?> reverseGeocode(ll.LatLng point) async {
+  String? _cityFromFeature(Map feature) {
+    final types = (feature['place_type'] as List? ?? [])
+        .map((type) => type.toString().toLowerCase())
+        .toSet();
+    if (types.any(
+      (type) =>
+          type == 'city' ||
+          type == 'locality' ||
+          type == 'municipality' ||
+          type == 'joint_municipality' ||
+          type == 'place',
+    )) {
+      final name = feature['text']?.toString().trim();
+      if (name != null && name.isNotEmpty) return name;
+    }
+
+    final contextItems = feature['context'];
+    if (contextItems is! List) return null;
+    // For address results, prefer locality/subregion over neighborhood-level
+    // place names (for example, Lahore over G.O.R.).
+    const preferred = [
+      'locality.',
+      'subregion.',
+      'city.',
+      'place.',
+      'joint_municipality.',
+      'county.',
+    ];
+    for (final prefix in preferred) {
+      for (final item in contextItems.whereType<Map>()) {
+        if (item['id']?.toString().startsWith(prefix) != true) continue;
+        final name = item['text']?.toString().trim();
+        if (name != null && name.isNotEmpty) return name;
+      }
+    }
+    return null;
+  }
+
+  Future<GeocodedPlace?> reverseGeocode(ll.LatLng point) async {
     final uri = Uri(
       scheme: 'https',
       host: 'api.maptiler.com',
@@ -4470,17 +4521,77 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
     }
     final feature = Map<String, dynamic>.from(features.first as Map);
     final name = feature['place_name']?.toString().trim();
-    if (name != null && name.isNotEmpty) return name;
     final text = feature['text']?.toString().trim();
-    return text == null || text.isEmpty ? null : text;
+    return GeocodedPlace(
+      address: name?.isNotEmpty == true ? name : text,
+      city: _cityFromFeature(feature),
+    );
+  }
+
+  Future<void> useCurrentLocation() async {
+    if (locating) return;
+    setState(() {
+      locating = true;
+      searchError = null;
+    });
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        throw Exception('Turn on location services and try again.');
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        throw Exception('Allow location access to use your current location.');
+      }
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
+      );
+      final point = ll.LatLng(position.latitude, position.longitude);
+      GeocodedPlace? place;
+      if (widget.requireAddress) {
+        try {
+          place = await reverseGeocode(point);
+        } on DioException {
+          place = null;
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        selected = point;
+        hasSelection = true;
+        selectedAddress = place?.address;
+        selectedCity = place?.city;
+        searchController.text = place?.address ?? '';
+      });
+      if (mapReady) mapController.move(point, 16);
+      if (widget.requireAddress &&
+          (place?.address == null || place!.address!.isEmpty)) {
+        setState(() {
+          searchError = 'Your location is selected. Search for a nearby address if reverse lookup is unavailable.';
+        });
+      }
+    } on Exception catch (e) {
+      if (mounted)
+        setState(
+          () => searchError = e.toString().replaceFirst('Exception: ', ''),
+        );
+    } finally {
+      if (mounted) setState(() => locating = false);
+    }
   }
 
   Future<void> useSelectedLocation() async {
     if (resolvingAddress) return;
     var address = selectedAddress;
+    var city = selectedCity;
     if (address == null || address.isEmpty) {
       if (!widget.requireAddress) {
-        Navigator.pop(context, PickedLocation(point: selected));
+        Navigator.pop(context, PickedLocation(point: selected, city: city));
         return;
       }
       setState(() {
@@ -4488,7 +4599,9 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
         searchError = null;
       });
       try {
-        address = await reverseGeocode(selected);
+        final place = await reverseGeocode(selected);
+        address = place?.address;
+        city = place?.city;
       } on DioException {
         address = null;
       } finally {
@@ -4502,7 +4615,10 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
       });
       return;
     }
-    Navigator.pop(context, PickedLocation(point: selected, address: address));
+    Navigator.pop(
+      context,
+      PickedLocation(point: selected, address: address, city: city),
+    );
   }
 
   @override
@@ -4536,6 +4652,20 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
                     ),
               isDense: true,
               border: const OutlineInputBorder(),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: locating ? null : useCurrentLocation,
+              icon: locating
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.my_location_rounded),
+              label: Text(locating ? 'Finding location…' : 'Use my location'),
             ),
           ),
           if (searchResults.isNotEmpty)
@@ -4591,6 +4721,7 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
                 onTap: (_, point) => setState(() {
                   selected = point;
                   selectedAddress = null;
+                  selectedCity = null;
                   searchController.clear();
                   searchError = null;
                   hasSelection = true;
@@ -4638,6 +4769,599 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
       ),
     ],
   );
+}
+
+class DonationRoutePage extends StatefulWidget {
+  const DonationRoutePage({super.key, required this.request});
+  final Map<String, dynamic> request;
+
+  @override
+  State<DonationRoutePage> createState() => _DonationRoutePageState();
+}
+
+class _DonationRoutePageState extends State<DonationRoutePage> {
+  final mapController = fmap.MapController();
+  StreamSubscription<Position>? positionSubscription;
+  bool mapReady = false;
+  bool followCurrentLocation = false;
+  ll.LatLng? origin;
+  List<ll.LatLng> routePoints = [];
+  List<Map<String, dynamic>> routeOptions = [];
+  int selectedRouteIndex = 0;
+  String profile = 'pedestrian';
+  double? distanceKm;
+  int? durationSeconds;
+  String? error;
+  bool loading = true;
+
+  ll.LatLng get destination => ll.LatLng(
+    (widget.request['pickupLatitude'] as num).toDouble(),
+    (widget.request['pickupLongitude'] as num).toDouble(),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    loadRoute();
+  }
+
+  @override
+  void dispose() {
+    positionSubscription?.cancel();
+    mapController.dispose();
+    super.dispose();
+  }
+
+  Future<void> loadRoute() async {
+    setState(() {
+      loading = true;
+      error = null;
+      routePoints = [];
+      routeOptions = [];
+      selectedRouteIndex = 0;
+    });
+    try {
+      if (!MapTilerMap.enabled) {
+        throw Exception('MapTiler API key is not configured in this build.');
+      }
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        throw Exception('Turn on location services to get directions.');
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        throw Exception('Allow location access to get directions to pickup.');
+      }
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
+      );
+      final start = ll.LatLng(position.latitude, position.longitude);
+      if (mounted) setState(() => origin = start);
+      final client = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 20),
+        ),
+      );
+      try {
+        final uri = Uri.https('api.maptiler.com', '/routing/v1/directions', {
+          'key': MapTilerMap.apiKey,
+        });
+        final response = await client.postUri(
+          uri,
+          data: {
+            'profile': profile,
+            'locations': [
+              {'lon': start.longitude, 'lat': start.latitude},
+              {'lon': destination.longitude, 'lat': destination.latitude},
+            ],
+            if (profile == 'car') 'profileOptions': {'mode': 'shortest'},
+            'response': {
+              'language': 'en',
+              'units': 'km',
+              'alternates': 2,
+              'additionalData': {'detailLevel': 'legs'},
+            },
+          },
+        );
+        final route = response.data is Map ? response.data['route'] : null;
+        final alternatives = response.data is Map
+            ? response.data['alternates']
+            : null;
+        final candidates = <dynamic>[
+          route,
+          if (alternatives is List) ...alternatives,
+        ];
+        final options = candidates
+            .whereType<Map>()
+            .map((candidate) => _decodeRouteOption(candidate))
+            .where((option) => (option['points'] as List<ll.LatLng>).length > 1)
+            .toList();
+        if (options.isEmpty) {
+          throw Exception(
+            'MapTiler returned no route for your current position and this pickup. Try driving mode or move closer to a mapped road.',
+          );
+        }
+        final points = options.first['points'] as List<ll.LatLng>;
+        final summary = options.first['summary'];
+        if (!mounted) return;
+        setState(() {
+          origin = start;
+          routePoints = points;
+          routeOptions = options;
+          selectedRouteIndex = 0;
+          distanceKm = (summary is Map && summary['totalLength'] is num)
+              ? (summary['totalLength'] as num).toDouble()
+              : null;
+          durationSeconds = (summary is Map && summary['totalTime'] is num)
+              ? (summary['totalTime'] as num).round()
+              : null;
+        });
+        if (mapReady) _fitRoute();
+        _startLiveLocation();
+      } finally {
+        client.close();
+      }
+    } on DioException catch (e) {
+      if (mounted) {
+        final responseData = e.response?.data;
+        final apiMessage = responseData is Map
+            ? (responseData['message'] ?? responseData['error'])?.toString()
+            : null;
+        setState(
+          () => error = e.response?.statusCode == 403
+              ? 'MapTiler routing is unavailable for this API key or plan.'
+              : apiMessage != null && apiMessage.isNotEmpty
+              ? 'MapTiler: $apiMessage'
+              : 'Could not load the route. Check your connection and try again.',
+        );
+      }
+    } on Exception catch (e) {
+      if (mounted)
+        setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  void _startLiveLocation() {
+    positionSubscription?.cancel();
+    positionSubscription =
+        Geolocator.getPositionStream(
+          locationSettings: LocationSettings(
+            accuracy: LocationAccuracy.bestForNavigation,
+            distanceFilter: profile == 'pedestrian' ? 4 : 8,
+          ),
+        ).listen(
+          (position) {
+            if (!mounted) return;
+            setState(() {
+              origin = ll.LatLng(position.latitude, position.longitude);
+            });
+            if (followCurrentLocation) _followPosition();
+          },
+          onError: (_) {
+            if (mounted) {
+              setState(
+                () => error =
+                    'Live location stopped. Check location permission and GPS.',
+              );
+            }
+          },
+        );
+  }
+
+  void _followPosition() {
+    if (!mapReady || origin == null) return;
+    followCurrentLocation = true;
+    mapController.move(origin!, profile == 'pedestrian' ? 17 : 16);
+  }
+
+  Map<String, dynamic> _decodeRouteOption(Map candidate) {
+    final points = <ll.LatLng>[];
+    final geometry = candidate['geometry'];
+    if (geometry is List) {
+      points.addAll(_routePointsFromCoordinates(geometry));
+    } else if (geometry is String) {
+      points.addAll(_decodeRoutePolyline(geometry));
+    }
+    final legs = candidate['legs'];
+    if (points.isEmpty && legs is List) {
+      for (final leg in legs.whereType<Map>()) {
+        final legGeometry = leg['geometry'];
+        if (legGeometry is List) {
+          points.addAll(_routePointsFromCoordinates(legGeometry));
+        } else if (legGeometry is String) {
+          points.addAll(_decodeRoutePolyline(legGeometry));
+        }
+      }
+    }
+    return {'points': points, 'summary': candidate['summary']};
+  }
+
+  void _selectRoute(int index) {
+    if (index < 0 || index >= routeOptions.length) return;
+    setState(() {
+      selectedRouteIndex = index;
+      routePoints = routeOptions[index]['points'] as List<ll.LatLng>;
+      final summary = routeOptions[index]['summary'];
+      distanceKm = summary is Map && summary['totalLength'] is num
+          ? (summary['totalLength'] as num).toDouble()
+          : null;
+      durationSeconds = summary is Map && summary['totalTime'] is num
+          ? (summary['totalTime'] as num).round()
+          : null;
+    });
+    if (mapReady) _fitRoute();
+  }
+
+  List<ll.LatLng> _routePointsFromCoordinates(List<dynamic> coordinates) =>
+      coordinates
+          .whereType<List>()
+          .where(
+            (point) => point.length >= 2 && point[0] is num && point[1] is num,
+          )
+          .map(
+            (point) => ll.LatLng(
+              (point[1] as num).toDouble(),
+              (point[0] as num).toDouble(),
+            ),
+          )
+          .toList();
+
+  List<ll.LatLng> _decodeRoutePolyline(String encoded) {
+    final points = <ll.LatLng>[];
+    var index = 0;
+    var latitude = 0;
+    var longitude = 0;
+
+    int readDelta() {
+      var result = 0;
+      var shift = 0;
+      var chunk = 0;
+      do {
+        if (index >= encoded.length || shift > 30) {
+          throw const FormatException('Invalid encoded route geometry.');
+        }
+        chunk = encoded.codeUnitAt(index++) - 63;
+        if (chunk < 0 || chunk > 63) {
+          throw const FormatException('Invalid encoded route geometry.');
+        }
+        result |= (chunk & 0x1f) << shift;
+        shift += 5;
+      } while (chunk >= 0x20);
+      return (result & 1) == 1 ? ~(result >> 1) : result >> 1;
+    }
+
+    while (index < encoded.length) {
+      latitude += readDelta();
+      longitude += readDelta();
+      // MapTiler Directions encodes route geometry at polyline precision 6.
+      // Decoding at precision 5 shifts the route roughly ten times too far
+      // from its real coordinates and makes the camera fit the wrong region.
+      points.add(ll.LatLng(latitude / 1e6, longitude / 1e6));
+    }
+    return points;
+  }
+
+  void _fitRoute() {
+    if (!mapReady || routePoints.isEmpty) return;
+    mapController.fitCamera(
+      fmap.CameraFit.coordinates(
+        coordinates: routePoints,
+        padding: const EdgeInsets.all(64),
+        maxZoom: 15,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final validDestination =
+        widget.request['pickupLatitude'] is num &&
+        widget.request['pickupLongitude'] is num;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Route to pickup'),
+        actions: [
+          DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: profile,
+              onChanged: loading
+                  ? null
+                  : (v) {
+                      if (v != null) setState(() => profile = v);
+                      loadRoute();
+                    },
+              items: const [
+                DropdownMenuItem(value: 'pedestrian', child: Text('Walk')),
+                DropdownMenuItem(value: 'car', child: Text('Drive')),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+        ],
+      ),
+      body: !validDestination
+          ? const Center(child: Text('This listing has no pickup map pin.'))
+          : Stack(
+              children: [
+                fmap.FlutterMap(
+                  mapController: mapController,
+                  options: fmap.MapOptions(
+                    initialCenter: destination,
+                    initialZoom: 13,
+                    onMapReady: () {
+                      mapReady = true;
+                      _fitRoute();
+                    },
+                  ),
+                  children: [
+                    MapTilerMap.tileLayer,
+                    if (routeOptions.isNotEmpty)
+                      fmap.PolylineLayer(
+                        polylines: [
+                          for (var i = 0; i < routeOptions.length; i++)
+                            if (i != selectedRouteIndex &&
+                                (routeOptions[i]['points'] as List<ll.LatLng>)
+                                        .length >
+                                    1)
+                              fmap.Polyline(
+                                points:
+                                    routeOptions[i]['points']
+                                        as List<ll.LatLng>,
+                                strokeWidth: 5,
+                                color: const Color(0xaa5368ed),
+                                borderStrokeWidth: 1,
+                                borderColor: Colors.white,
+                              ),
+                          if (routePoints.length > 1)
+                            fmap.Polyline(
+                              points: routePoints,
+                              strokeWidth: 7,
+                              color: const Color(0xff244bff),
+                              borderStrokeWidth: 2,
+                              borderColor: Colors.white,
+                            ),
+                        ],
+                      ),
+                    fmap.MarkerLayer(
+                      markers: [
+                        if (origin != null)
+                          fmap.Marker(
+                            point: origin!,
+                            width: 42,
+                            height: 42,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: const Color(0xff3979ff),
+                                  width: 3,
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.navigation_rounded,
+                                color: Color(0xff3979ff),
+                                size: 23,
+                              ),
+                            ),
+                          ),
+                        fmap.Marker(
+                          point: destination,
+                          width: 44,
+                          height: 48,
+                          child: const Icon(
+                            Icons.location_pin,
+                            color: Color(0xffed5c61),
+                            size: 44,
+                          ),
+                        ),
+                      ],
+                    ),
+                    MapTilerMap.attribution,
+                  ],
+                ),
+                Positioned(
+                  right: 14,
+                  bottom: 220,
+                  child: FloatingActionButton.small(
+                    heroTag: 'route_recenter',
+                    onPressed: _followPosition,
+                    child: const Icon(Icons.my_location_rounded),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Card(
+                    margin: EdgeInsets.zero,
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(24),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+                      child: loading
+                          ? const Row(
+                              children: [
+                                CircularProgressIndicator(),
+                                SizedBox(width: 14),
+                                Expanded(child: Text('Finding your route…')),
+                              ],
+                            )
+                          : error != null
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(error!),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton.icon(
+                                    onPressed: loadRoute,
+                                    icon: const Icon(Icons.refresh),
+                                    label: const Text('Retry'),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.location_on_rounded,
+                                      color: Color(0xffed5c61),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        widget.request['pickupAddress']
+                                                ?.toString() ??
+                                            'Pickup location',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 16,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Center on my location',
+                                      onPressed: _followPosition,
+                                      icon: const Icon(
+                                        Icons.my_location_rounded,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                SizedBox(
+                                  height: 92,
+                                  child: ListView.separated(
+                                    scrollDirection: Axis.horizontal,
+                                    itemCount: routeOptions.length,
+                                    separatorBuilder: (_, __) =>
+                                        const SizedBox(width: 10),
+                                    itemBuilder: (context, index) {
+                                      final option = routeOptions[index];
+                                      final summary = option['summary'];
+                                      final km =
+                                          summary is Map &&
+                                              summary['totalLength'] is num
+                                          ? (summary['totalLength'] as num)
+                                                .toDouble()
+                                          : null;
+                                      final seconds =
+                                          summary is Map &&
+                                              summary['totalTime'] is num
+                                          ? (summary['totalTime'] as num)
+                                                .round()
+                                          : null;
+                                      final selected =
+                                          index == selectedRouteIndex;
+                                      return InkWell(
+                                        borderRadius: BorderRadius.circular(16),
+                                        onTap: () => _selectRoute(index),
+                                        child: Container(
+                                          width: 150,
+                                          padding: const EdgeInsets.all(12),
+                                          decoration: BoxDecoration(
+                                            color: selected
+                                                ? const Color(0xff244bff)
+                                                : Theme.of(context)
+                                                      .colorScheme
+                                                      .surfaceContainerHighest,
+                                            borderRadius: BorderRadius.circular(
+                                              16,
+                                            ),
+                                            border: Border.all(
+                                              color: selected
+                                                  ? const Color(0xff244bff)
+                                                  : Colors.transparent,
+                                            ),
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Icon(
+                                                    profile == 'car'
+                                                        ? Icons
+                                                              .directions_car_rounded
+                                                        : Icons
+                                                              .directions_walk_rounded,
+                                                    size: 19,
+                                                    color: selected
+                                                        ? Colors.white
+                                                        : null,
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  Text(
+                                                    seconds == null
+                                                        ? 'Route ${index + 1}'
+                                                        : '${(seconds / 60).ceil()} min',
+                                                    style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color: selected
+                                                          ? Colors.white
+                                                          : null,
+                                                      fontSize: 16,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 5),
+                                              Text(
+                                                km == null
+                                                    ? 'Distance unavailable'
+                                                    : '${km.toStringAsFixed(1)} km',
+                                                style: TextStyle(
+                                                  color: selected
+                                                      ? Colors.white70
+                                                      : Theme.of(context)
+                                                            .colorScheme
+                                                            .onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  '${profile == 'car' ? 'Driving' : 'Walking'} · Live location updates on',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
 }
 
 class DonationBrowseMap extends StatelessWidget {
@@ -5216,6 +5940,21 @@ class _RequestListState extends State<RequestList> {
                           spacing: 8,
                           runSpacing: 4,
                           children: [
+                            if (!widget.incoming &&
+                                status == 'ACCEPTED' &&
+                                r['pickupLatitude'] is num &&
+                                r['pickupLongitude'] is num)
+                              FilledButton.icon(
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        DonationRoutePage(request: r),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.directions_rounded),
+                                label: const Text('Directions'),
+                              ),
                             if (status == 'ACCEPTED' || status == 'COMPLETED')
                               OutlinedButton.icon(
                                 onPressed: () => openChat(context, r['id']),

@@ -67,7 +67,8 @@ public final class ApiDtos {
                                Instant createdAt, Double distanceKm, boolean favorite) {}
     public record RequestInput(@NotNull @Min(1) Integer quantity, @Size(max = 1000) String message) {}
     public record RequestView(Long id, Long donationId, String donationTitle, Long donorId, String donorName,
-                              Long recipientId, String recipientName, Integer quantity, String message,
+                              Long recipientId, String recipientName, String pickupAddress,
+                              Double pickupLatitude, Double pickupLongitude, Integer quantity, String message,
                               RequestStatus status, Instant createdAt, Instant updatedAt,
                               boolean donorReviewed, boolean recipientReviewed) {}
     public record DecisionInput(@NotNull RequestStatus status) {}

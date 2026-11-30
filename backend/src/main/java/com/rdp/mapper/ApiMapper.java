@@ -24,13 +24,15 @@ public class ApiMapper {
     public RequestView request(DonationRequest r) {
         return new RequestView(r.getId(), r.getDonation().getId(), r.getDonation().getTitle(),
                 r.getDonation().getDonor().getId(), r.getDonation().getDonor().getName(),
-                r.getRecipient().getId(), r.getRecipient().getName(), r.getQuantity(), r.getMessage(),
+                r.getRecipient().getId(), r.getRecipient().getName(), r.getDonation().getPickupAddress(),
+                r.getDonation().getLatitude(), r.getDonation().getLongitude(), r.getQuantity(), r.getMessage(),
                 r.getStatus(), r.getCreatedAt(), r.getUpdatedAt(), false, false);
     }
     public RequestView request(DonationRequest r, boolean donorReviewed, boolean recipientReviewed) {
         RequestView base = request(r);
         return new RequestView(base.id(), base.donationId(), base.donationTitle(), base.donorId(), base.donorName(),
-                base.recipientId(), base.recipientName(), base.quantity(), base.message(), base.status(),
+                base.recipientId(), base.recipientName(), base.pickupAddress(), base.pickupLatitude(),
+                base.pickupLongitude(), base.quantity(), base.message(), base.status(),
                 base.createdAt(), base.updatedAt(), donorReviewed, recipientReviewed);
     }
     public RatingView rating(Rating r) {
