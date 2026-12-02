@@ -1232,7 +1232,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final role = widget.user['role'];
     final donor = role == 'DONOR', admin = role == 'ADMIN';
     final labels = admin
-        ? ['Overview', 'Accounts', 'Listings', 'Requests', 'Reports']
+        ? ['Overview', 'Accounts', 'Listings', 'Reports']
         : donor
         ? ['Donations', 'Incoming requests', 'Messages', 'Profile']
         : ['Explore', 'My requests', 'Messages', 'Profile'];
@@ -1249,7 +1249,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               roleFilter: adminRoleFilter,
             ),
             const AdminDonationsPage(),
-            const AdminRequestsPage(),
             const AdminReportsPage(),
           ]
         : donor
@@ -1270,7 +1269,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             Icons.dashboard_rounded,
             Icons.groups_2_rounded,
             Icons.inventory_2_rounded,
-            Icons.receipt_long_rounded,
             Icons.flag_rounded,
           ]
         : donor
@@ -7664,15 +7662,7 @@ class _AdminPageState extends State<AdminPage> {
           2,
           null,
         ),
-        ('totalRequests', 'All requests', Icons.receipt_long_outlined, 3, null),
-        (
-          'pendingRequests',
-          'Pending requests',
-          Icons.mark_email_unread_outlined,
-          3,
-          null,
-        ),
-        ('openReports', 'Open reports', Icons.flag_outlined, 4, null),
+        ('openReports', 'Open reports', Icons.flag_outlined, 3, null),
       ];
       final categories =
           (stats['donationsByCategory'] as List? ?? const [])
