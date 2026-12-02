@@ -112,6 +112,33 @@ public class AuthService {
     }
 
     @Transactional(readOnly = true)
+    public void startPasswordRecovery(RecoveryStartInput input, String remoteAddress) {
+        String username = input.username().trim();
+        String key = username.toLowerCase(Locale.ROOT) + "|" + (remoteAddress == null ? "unknown" : remoteAddress);
+        RecoveryWindow window = recoveryWindows.computeIfAbsent(key, ignored -> new RecoveryWindow());
+        synchronized (window) {
+            long now = System.currentTimeMillis();
+            if (now - window.startedAt > 15 * 60 * 1000L) {
+                window.startedAt = now;
+                window.failures = 0;
+            }
+            if (window.failures >= 5)
+                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Too many recovery attempts. Try again in 15 minutes.");
+        }
+
+        AppUser user = users.findByUsernameIgnoreCase(username).orElseGet(() ->
+                users.findByEmailIgnoreCase(username).orElse(null));
+        boolean configured = user != null && user.getSecurityAnswerHash1() != null
+                && user.getSecurityAnswerHash2() != null && user.getSecurityAnswerHash3() != null
+                && user.getSecurityAnswerHash4() != null;
+        if (!configured) {
+            synchronized (window) { window.failures++; }
+            throw new ApiException(HttpStatus.UNAUTHORIZED,
+                    "Account could not be verified. Check the username or contact an administrator.");
+        }
+    }
+
+    @Transactional(readOnly = true)
     public String verifyRecoveryAnswers(RecoveryVerificationInput input, String remoteAddress) {
         String username = input.username().trim();
         String key = username.toLowerCase(Locale.ROOT) + "|" + (remoteAddress == null ? "unknown" : remoteAddress);

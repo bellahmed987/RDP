@@ -32,6 +32,12 @@ public class AuthController {
         auth.resetPassword(input, request.getRemoteAddr());
         return Map.of("message", "Password updated. Sign in with your new password.");
     }
+    @PostMapping("/password/reset/start")
+    public Map<String, String> startPasswordRecovery(@Valid @RequestBody RecoveryStartInput input,
+                                                     HttpServletRequest request) {
+        auth.startPasswordRecovery(input, request.getRemoteAddr());
+        return Map.of("message", "Account is ready for recovery.");
+    }
     @PostMapping("/password/reset/verify")
     public Map<String, String> verifyRecoveryAnswers(@Valid @RequestBody RecoveryVerificationInput input,
                                                      HttpServletRequest request) {

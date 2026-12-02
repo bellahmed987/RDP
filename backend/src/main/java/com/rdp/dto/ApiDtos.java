@@ -28,6 +28,7 @@ public final class ApiDtos {
                                         @NotBlank @Size(max = 120) String answer3,
                                         @NotBlank @Size(max = 120) String answer4,
                                         @NotBlank @Size(min = 10, max = 72) String newPassword) {}
+    public record RecoveryStartInput(@NotBlank @Size(max = 120) String username) {}
     public record RecoveryVerificationInput(@NotBlank String username,
                                             @NotBlank @Size(max = 120) String answer1,
                                             @NotBlank @Size(max = 120) String answer2,

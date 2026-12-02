@@ -2016,10 +2016,12 @@ class DonationCard extends StatefulWidget {
     required this.item,
     this.isOwner = false,
     this.onChanged,
+    this.showDetails = false,
   });
   final Map<String, dynamic> item;
   final bool isOwner;
   final VoidCallback? onChanged;
+  final bool showDetails;
   @override
   State<DonationCard> createState() => _DonationCardState();
 }
@@ -2027,11 +2029,46 @@ class DonationCard extends StatefulWidget {
 class _DonationCardState extends State<DonationCard> {
   bool favorite = false, savingFavorite = false;
   int photoIndex = 0;
+  final PageController photoController = PageController();
   Map<String, dynamic> get item => widget.item;
   @override
   void initState() {
     super.initState();
     favorite = item['favorite'] == true;
+  }
+
+  @override
+  void dispose() {
+    photoController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openDetails() async {
+    if (widget.showDetails) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => DonationDetailsPage(
+          item: item,
+          isOwner: widget.isOwner,
+          onChanged: widget.onChanged,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPhotoViewer() async {
+    final photos = (item['imageUrls'] as List? ?? [])
+        .whereType<String>()
+        .toList();
+    if (photos.isEmpty) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            ListingPhotoViewer(photos: photos, initialIndex: photoIndex),
+      ),
+    );
   }
 
   Future<void> toggleFavorite() async {
@@ -2068,287 +2105,347 @@ class _DonationCardState extends State<DonationCard> {
     return Card(
       clipBehavior: Clip.antiAlias,
       margin: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            height: 188,
-            width: double.infinity,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (photos.isNotEmpty)
-                  PageView.builder(
-                    itemCount: photos.length,
-                    onPageChanged: (index) =>
-                        setState(() => photoIndex = index),
-                    itemBuilder: (_, index) => Image.network(
-                      baseUri.resolve(photos[index]).toString(),
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => _photoPlaceholder(),
-                    ),
-                  )
-                else
-                  _photoPlaceholder(),
-                const DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.black26,
-                        Colors.transparent,
-                        Colors.black54,
-                      ],
-                      stops: [0, .48, 1],
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 14,
-                  top: 14,
-                  child: _StatusPill(status: status),
-                ),
-                if (photos.length > 1)
-                  Positioned(
-                    right: 62,
-                    top: 17,
-                    child: _imageCountPill(photoIndex + 1, photos.length),
-                  ),
-                if (Api.instance.role == 'RECIPIENT')
-                  Positioned(
-                    right: 10,
-                    top: 8,
-                    child: Material(
-                      color: const Color(0xcc101719),
-                      shape: const CircleBorder(),
-                      child: IconButton(
-                        tooltip: favorite ? 'Remove saved item' : 'Save item',
-                        onPressed: savingFavorite ? null : toggleFavorite,
-                        icon: Icon(
-                          favorite
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          color: favorite
-                              ? const Color(0xffff7c91)
-                              : Colors.white,
+      child: InkWell(
+        onTap: widget.showDetails ? null : _openDetails,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: widget.showDetails ? 310 : 188,
+              width: double.infinity,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (photos.isNotEmpty)
+                    PageView.builder(
+                      controller: photoController,
+                      itemCount: photos.length,
+                      onPageChanged: (index) =>
+                          setState(() => photoIndex = index),
+                      itemBuilder: (_, index) => GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _openPhotoViewer,
+                        child: Image.network(
+                          baseUri.resolve(photos[index]).toString(),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => _photoPlaceholder(),
                         ),
                       ),
-                    ),
-                  ),
-                if (photos.length > 1)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 9,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: List.generate(
-                        photos.length.clamp(0, 6),
-                        (i) => Container(
-                          width: i == photoIndex ? 18 : 5,
-                          height: 5,
-                          margin: const EdgeInsets.symmetric(horizontal: 2),
-                          decoration: BoxDecoration(
-                            color: i == photoIndex
-                                ? const Color(0xff20dfbd)
-                                : Colors.white70,
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item['title'] ?? 'Donation',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          height: 1.15,
-                        ),
-                      ),
-                    ),
-                    if (widget.isOwner)
-                      PopupMenuButton<String>(
-                        tooltip: 'Listing options',
-                        onSelected: (choice) =>
-                            choice == 'edit' ? edit(context) : delete(context),
-                        itemBuilder: (_) => [
-                          if (status == 'AVAILABLE')
-                            const PopupMenuItem(
-                              value: 'edit',
-                              child: Text('Edit listing'),
-                            ),
-                          if (status != 'PICKED_UP' && status != 'CANCELLED')
-                            const PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Delete listing'),
-                            ),
+                    )
+                  else
+                    _photoPlaceholder(),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black26,
+                          Colors.transparent,
+                          Colors.black54,
                         ],
+                        stops: [0, .48, 1],
                       ),
-                  ],
-                ),
-                const SizedBox(height: 9),
-                Wrap(
-                  spacing: 7,
-                  runSpacing: 7,
-                  children: [
-                    _detailPill(
-                      Icons.category_outlined,
-                      pretty(item['category'] ?? 'Item'),
                     ),
-                    _detailPill(
-                      Icons.inventory_2_outlined,
-                      '${item['availableQuantity'] ?? item['quantity'] ?? 1} available',
+                  ),
+                  Positioned(
+                    left: 14,
+                    top: 14,
+                    child: _StatusPill(status: status),
+                  ),
+                  if (photos.length > 1)
+                    Positioned(
+                      right: 62,
+                      top: 17,
+                      child: _imageCountPill(photoIndex + 1, photos.length),
+                    ),
+                  if (photos.length > 1) ...[
+                    Positioned(
+                      left: 8,
+                      top: 0,
+                      bottom: 0,
+                      child: _photoArrow(
+                        icon: Icons.chevron_left_rounded,
+                        onPressed: () => photoController.previousPage(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: Api.instance.role == 'RECIPIENT' ? 58 : 8,
+                      top: 0,
+                      bottom: 0,
+                      child: _photoArrow(
+                        icon: Icons.chevron_right_rounded,
+                        onPressed: () => photoController.nextPage(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                        ),
+                      ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 11),
-                Text(
-                  item['description'] ?? '',
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: const Color(0xffaebdc0), height: 1.35),
-                ),
-                const SizedBox(height: 12),
-                InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => viewDonor(context),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 16,
-                        backgroundColor: const Color(0xff173b36),
-                        child: Text(
-                          (item['donorName']?.toString().isNotEmpty ?? false)
-                              ? item['donorName']
-                                    .toString()
-                                    .substring(0, 1)
-                                    .toUpperCase()
-                              : 'S',
-                          style: const TextStyle(
-                            color: Color(0xff20dfbd),
-                            fontWeight: FontWeight.w800,
+                  if (Api.instance.role == 'RECIPIENT')
+                    Positioned(
+                      right: 10,
+                      top: 8,
+                      child: Material(
+                        color: const Color(0xcc101719),
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          tooltip: favorite ? 'Remove saved item' : 'Save item',
+                          onPressed: savingFavorite ? null : toggleFavorite,
+                          icon: Icon(
+                            favorite
+                                ? Icons.favorite_rounded
+                                : Icons.favorite_border_rounded,
+                            color: favorite
+                                ? const Color(0xffff7c91)
+                                : Colors.white,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 9),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item['donorName'] ?? 'Community donor',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                              ),
+                    ),
+                  if (photos.length > 1)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 9,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: List.generate(
+                          photos.length.clamp(0, 6),
+                          (i) => Container(
+                            width: i == photoIndex ? 18 : 5,
+                            height: 5,
+                            margin: const EdgeInsets.symmetric(horizontal: 2),
+                            decoration: BoxDecoration(
+                              color: i == photoIndex
+                                  ? const Color(0xff20dfbd)
+                                  : Colors.white70,
+                              borderRadius: BorderRadius.circular(9),
                             ),
-                            Text(
-                              item['city'] ??
-                                  item['donorCity'] ??
-                                  item['pickupAddress'] ??
-                                  'Location not set',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Color(0xff91a2a5),
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
-                      if (item['latitude'] != null && item['longitude'] != null)
-                        IconButton(
-                          tooltip: 'View pickup map',
-                          onPressed: () => showDialog(
-                            context: context,
-                            builder: (_) => DonationMap(item: item),
-                          ),
-                          icon: const Icon(
-                            Icons.location_on_outlined,
-                            color: Color(0xff20dfbd),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (widget.isOwner &&
-                    (item['pickupAddress']?.toString().isNotEmpty ??
-                        false)) ...[
-                  const SizedBox(height: 8),
-                  _detailPill(
-                    Icons.place_outlined,
-                    item['pickupAddress'].toString(),
-                  ),
+                    ),
                 ],
-                if (!widget.isOwner && status == 'RESERVED')
-                  const Padding(
-                    padding: EdgeInsets.only(top: 10),
-                    child: Text(
-                      'Pickup is being arranged',
-                      style: TextStyle(
-                        color: Color(0xffffc66d),
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                if (!widget.isOwner &&
-                    Api.instance.role == 'RECIPIENT' &&
-                    (status == 'AVAILABLE' ||
-                        item['_requestedByCurrentUser'] == true)) ...[
-                  const SizedBox(height: 14),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Row(
                     children: [
                       Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => contactDonor(context),
-                          icon: const Icon(Icons.chat_bubble_outline_rounded),
-                          label: const Text('Message'),
+                        child: Text(
+                          item['title'] ?? 'Donation',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                height: 1.15,
+                              ),
                         ),
                       ),
-                      const SizedBox(width: 9),
-                      Expanded(
-                        flex: 2,
-                        child: FilledButton.icon(
-                          onPressed: item['_requestedByCurrentUser'] == true
-                              ? null
-                              : () => request(context),
-                          icon: Icon(
-                            item['_requestedByCurrentUser'] == true
-                                ? Icons.check_circle_outline_rounded
-                                : Icons.volunteer_activism_rounded,
-                          ),
-                          label: Text(
-                            item['_requestedByCurrentUser'] == true
-                                ? 'Requested'
-                                : 'Request item',
-                          ),
+                      if (widget.isOwner)
+                        PopupMenuButton<String>(
+                          tooltip: 'Listing options',
+                          onSelected: (choice) => choice == 'edit'
+                              ? edit(context)
+                              : delete(context),
+                          itemBuilder: (_) => [
+                            if (status == 'AVAILABLE')
+                              const PopupMenuItem(
+                                value: 'edit',
+                                child: Text('Edit listing'),
+                              ),
+                            if (status != 'PICKED_UP' && status != 'CANCELLED')
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Delete listing'),
+                              ),
+                          ],
                         ),
+                    ],
+                  ),
+                  const SizedBox(height: 9),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 7,
+                    children: [
+                      _detailPill(
+                        Icons.category_outlined,
+                        pretty(item['category'] ?? 'Item'),
+                      ),
+                      _detailPill(
+                        Icons.inventory_2_outlined,
+                        '${item['availableQuantity'] ?? item['quantity'] ?? 1} available',
                       ),
                     ],
                   ),
+                  const SizedBox(height: 11),
+                  Text(
+                    item['description'] ?? '',
+                    maxLines: widget.showDetails ? null : 3,
+                    overflow: widget.showDetails ? null : TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: const Color(0xffaebdc0),
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => viewDonor(context),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 16,
+                          backgroundColor: const Color(0xff173b36),
+                          child: Text(
+                            (item['donorName']?.toString().isNotEmpty ?? false)
+                                ? item['donorName']
+                                      .toString()
+                                      .substring(0, 1)
+                                      .toUpperCase()
+                                : 'S',
+                            style: const TextStyle(
+                              color: Color(0xff20dfbd),
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item['donorName'] ?? 'Community donor',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                item['city'] ??
+                                    item['donorCity'] ??
+                                    item['pickupAddress'] ??
+                                    'Location not set',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xff91a2a5),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (item['latitude'] != null &&
+                            item['longitude'] != null)
+                          IconButton(
+                            tooltip: 'View pickup map',
+                            onPressed: () => showDialog(
+                              context: context,
+                              builder: (_) => DonationMap(item: item),
+                            ),
+                            icon: const Icon(
+                              Icons.location_on_outlined,
+                              color: Color(0xff20dfbd),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (widget.isOwner &&
+                      (item['pickupAddress']?.toString().isNotEmpty ??
+                          false)) ...[
+                    const SizedBox(height: 8),
+                    _detailPill(
+                      Icons.place_outlined,
+                      item['pickupAddress'].toString(),
+                    ),
+                  ],
+                  if (!widget.isOwner && status == 'RESERVED')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 10),
+                      child: Text(
+                        'Pickup is being arranged',
+                        style: TextStyle(
+                          color: Color(0xffffc66d),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  if (!widget.isOwner &&
+                      Api.instance.role == 'RECIPIENT' &&
+                      (status == 'AVAILABLE' ||
+                          item['_requestedByCurrentUser'] == true)) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => contactDonor(context),
+                            icon: const Icon(Icons.chat_bubble_outline_rounded),
+                            label: const Text(
+                              'Message',
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: item['_requestedByCurrentUser'] == true
+                                ? null
+                                : () => request(context),
+                            icon: Icon(
+                              item['_requestedByCurrentUser'] == true
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.volunteer_activism_rounded,
+                            ),
+                            label: Text(
+                              item['_requestedByCurrentUser'] == true
+                                  ? 'Requested'
+                                  : 'Request item',
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
+
+  Widget _photoArrow({
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) => Material(
+    color: const Color(0xaa101719),
+    shape: const CircleBorder(),
+    child: IconButton(
+      tooltip: icon == Icons.chevron_left_rounded
+          ? 'Previous photo'
+          : 'Next photo',
+      onPressed: onPressed,
+      visualDensity: VisualDensity.compact,
+      icon: Icon(icon, color: Colors.white, size: 25),
+    ),
+  );
 
   Widget _photoPlaceholder() => Container(
     color: const Color(0xff1a292d),
@@ -2536,6 +2633,95 @@ class _DonationCardState extends State<DonationCard> {
         );
       }
     }
+  }
+}
+
+class DonationDetailsPage extends StatelessWidget {
+  const DonationDetailsPage({
+    super.key,
+    required this.item,
+    required this.isOwner,
+    this.onChanged,
+  });
+
+  final Map<String, dynamic> item;
+  final bool isOwner;
+  final VoidCallback? onChanged;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Listing details')),
+    body: ListView(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
+      children: [
+        DonationCard(
+          item: item,
+          isOwner: isOwner,
+          onChanged: onChanged,
+          showDetails: true,
+        ),
+      ],
+    ),
+  );
+}
+
+class ListingPhotoViewer extends StatefulWidget {
+  const ListingPhotoViewer({
+    super.key,
+    required this.photos,
+    required this.initialIndex,
+  });
+
+  final List<String> photos;
+  final int initialIndex;
+
+  @override
+  State<ListingPhotoViewer> createState() => _ListingPhotoViewerState();
+}
+
+class _ListingPhotoViewerState extends State<ListingPhotoViewer> {
+  late final PageController controller = PageController(
+    initialPage: widget.initialIndex,
+  );
+  late int currentIndex = widget.initialIndex;
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final baseUri = Uri.parse(Api.instance.dio.options.baseUrl);
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text('${currentIndex + 1} / ${widget.photos.length}'),
+      ),
+      body: PageView.builder(
+        controller: controller,
+        itemCount: widget.photos.length,
+        onPageChanged: (index) => setState(() => currentIndex = index),
+        itemBuilder: (_, index) => Center(
+          child: InteractiveViewer(
+            minScale: 1,
+            maxScale: 4,
+            child: Image.network(
+              baseUri.resolve(widget.photos[index]).toString(),
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => const Icon(
+                Icons.broken_image_outlined,
+                color: Colors.white70,
+                size: 56,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -7171,6 +7357,39 @@ class _PasswordRecoveryPageState extends State<PasswordRecoveryPage> {
     super.dispose();
   }
 
+  Future<void> startRecovery() async {
+    if (username.text.trim().isEmpty) {
+      setState(() => error = 'Enter your username.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await Api.instance.dio.post(
+        '/auth/password/reset/start',
+        data: {'username': username.text.trim()},
+      );
+      if (mounted) {
+        setState(() {
+          step = 1;
+          error = null;
+        });
+      }
+    } on DioException catch (e) {
+      if (mounted) {
+        setState(
+          () => error = e.response?.data is Map
+              ? e.response!.data['message']?.toString() ?? 'Account could not be verified. Check the username or contact an administrator.'
+              : 'Cannot reach the server.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> verifyAnswers() async {
     if (answers.any((answer) => answer.text.trim().isEmpty)) {
       setState(() => error = 'Please answer all four recovery questions.');
@@ -7374,16 +7593,7 @@ class _PasswordRecoveryPageState extends State<PasswordRecoveryPage> {
                 onPressed: busy
                     ? null
                     : switch (step) {
-                        0 => () {
-                          if (username.text.trim().isEmpty) {
-                            setState(() => error = 'Enter your username.');
-                          } else {
-                            setState(() {
-                              step = 1;
-                              error = null;
-                            });
-                          }
-                        },
+                        0 => startRecovery,
                         1 => verifyAnswers,
                         _ => reset,
                       },
