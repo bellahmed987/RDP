@@ -26,6 +26,7 @@ public class ChatMessage {
     private Double latitude;
     private Double longitude;
     private Instant editedAt;
+    private Instant deletedAt;
     private Instant readAt;
     @CreationTimestamp @Column(nullable = false, updatable = false)
     private Instant createdAt;

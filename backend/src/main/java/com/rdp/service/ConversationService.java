@@ -123,6 +123,8 @@ public class ConversationService {
             throw ApiException.notFound("Message not found in this conversation.");
         if (!message.getSender().getId().equals(actor.getId()))
             throw ApiException.forbidden("You can only edit your own messages.");
+        if (message.getDeletedAt() != null)
+            throw ApiException.badRequest("A deleted message cannot be edited.");
         if (message.getKind() != MessageKind.TEXT)
             throw ApiException.badRequest("Only text messages can be edited.");
         String text = body == null ? "" : body.trim();
@@ -134,7 +136,7 @@ public class ConversationService {
     }
 
     @Transactional
-    public void deleteMessage(String email, Long conversationId, Long messageId) {
+    public MessageView deleteMessage(String email, Long conversationId, Long messageId) {
         AppUser actor = current.require(email);
         Conversation conversation = findConversation(conversationId);
         requireParticipant(conversation, actor);
@@ -144,10 +146,19 @@ public class ConversationService {
             throw ApiException.notFound("Message not found in this conversation.");
         if (!message.getSender().getId().equals(actor.getId()))
             throw ApiException.forbidden("You can only delete your own messages.");
+        if (message.getDeletedAt() != null)
+            return mapper.message(message);
         String attachmentUrl = message.getAttachmentUrl();
-        messages.delete(message);
-        messages.flush();
+        message.setBody("This message was deleted");
+        message.setDeletedAt(Instant.now());
+        message.setEditedAt(null);
+        message.setAttachmentUrl(null);
+        message.setLatitude(null);
+        message.setLongitude(null);
+        message.setKind(MessageKind.TEXT);
+        MessageView tombstone = mapper.message(messages.saveAndFlush(message));
         storage.deleteChatAttachment(attachmentUrl);
+        return tombstone;
     }
 
     @Transactional
@@ -251,6 +262,7 @@ public class ConversationService {
                 pickupVisible ? donation.getLatitude() : null, pickupVisible ? donation.getLongitude() : null,
                 c.getCreatedAt(), latest == null ? null : latest.getBody(),
                 latest == null ? null : latest.getKind(),
+                latest != null && latest.getDeletedAt() != null,
                 latest == null ? c.getCreatedAt() : latest.getCreatedAt(),
                 messages.countByConversationIdAndSenderIdNotAndReadAtIsNull(c.getId(), actor.getId()));
     }

@@ -54,12 +54,11 @@ public class ChatController {
         return ResponseEntity.ok(updated);
     }
     @DeleteMapping("/conversations/{id}/messages/{messageId}")
-    public ResponseEntity<Void> deleteMessage(Authentication auth, @PathVariable Long id,
+    public ResponseEntity<MessageView> deleteMessage(Authentication auth, @PathVariable Long id,
             @PathVariable Long messageId) {
-        conversations.deleteMessage(auth.getName(), id, messageId);
-        messaging.convertAndSend("/topic/conversations/" + id,
-                Map.of("event", "message-deleted", "messageId", messageId));
-        return ResponseEntity.noContent().build();
+        MessageView deleted = conversations.deleteMessage(auth.getName(), id, messageId);
+        messaging.convertAndSend("/topic/conversations/" + id, deleted);
+        return ResponseEntity.ok(deleted);
     }
     @PostMapping(value = "/conversations/{id}/voice", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<MessageView> voice(Authentication auth, @PathVariable Long id, @RequestPart("file") MultipartFile file) {

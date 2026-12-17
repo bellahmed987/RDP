@@ -45,6 +45,7 @@ public class ApiMapper {
     public MessageView message(ChatMessage m) {
         return new MessageView(m.getId(), m.getConversation().getId(), m.getSender().getId(),
                 m.getSender().getName(), m.getBody(), m.getEditedAt() != null,
+                m.getDeletedAt() != null,
                 m.getKind() == null ? MessageKind.TEXT : m.getKind(),
                 m.getAttachmentUrl(), m.getLatitude(), m.getLongitude(), m.getReadAt(), m.getCreatedAt());
     }

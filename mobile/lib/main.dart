@@ -965,18 +965,36 @@ class _AuthScreenState extends State<AuthScreen> {
                             ],
                             if (error != null) ...[
                               Container(
-                                padding: const EdgeInsets.all(12),
+                                padding: const EdgeInsets.all(13),
                                 margin: const EdgeInsets.only(bottom: 12),
                                 decoration: BoxDecoration(
-                                  color: _appError,
+                                  color: _appError.withValues(alpha: .14),
                                   borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Text(
-                                  error!,
-                                  style: TextStyle(
-                                    color: _appError,
-                                    fontSize: 12,
+                                  border: Border.all(
+                                    color: _appError.withValues(alpha: .55),
                                   ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline_rounded,
+                                      size: 19,
+                                      color: _appError,
+                                    ),
+                                    const SizedBox(width: 9),
+                                    Expanded(
+                                      child: Text(
+                                        error!,
+                                        style: TextStyle(
+                                          color: _appError,
+                                          fontSize: 13,
+                                          height: 1.35,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
@@ -1000,17 +1018,17 @@ class _AuthScreenState extends State<AuthScreen> {
                                         register && !recoveryStep
                                             ? Icons.arrow_forward_rounded
                                             : register
-                                            ? Icons.favorite_rounded
+                                            ? Icons.check_rounded
                                             : Icons.login_rounded,
                                       ),
                                 label: Text(
                                   busy
                                       ? 'Please wait…'
+                                      : register && !recoveryStep
+                                      ? 'Continue'
                                       : register
-                                      ? (recoveryStep
-                                            ? 'Create account'
-                                            : 'Continue')
-                                      : 'Sign in',
+                                      ? 'Create account'
+                                      : 'Log in',
                                 ),
                               ),
                             ),
@@ -1487,13 +1505,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             Icons.flag_rounded,
           ]
         : donor
-        ? [
-            Icons.inventory_2,
-            Icons.inbox,
-            Icons.chat_bubble_outline,
-            Icons.person,
-          ]
-        : [Icons.explore, Icons.inbox, Icons.chat_bubble_outline, Icons.person];
+        ? [Icons.inventory_2, Icons.inbox, Icons.forum_outlined, Icons.person]
+        : [Icons.explore, Icons.inbox, Icons.forum_outlined, Icons.person];
     final navIndexes = List<int>.generate(labels.length, (i) => i);
     return Scaffold(
       appBar: AppBar(
@@ -3487,6 +3500,7 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _showMessageActions(Map<String, dynamic> message) async {
+    if (message['deleted'] == true) return;
     final mine = (message['senderId'] as num?)?.toInt() == Api.instance.userId;
     final isText = message['kind']?.toString() == 'TEXT';
     final action = await showModalBottomSheet<String>(
@@ -3598,13 +3612,11 @@ class _ChatPageState extends State<ChatPage> {
     );
     if (!mounted || confirmed != true) return;
     try {
-      await Api.instance.dio.delete(
+      final response = await Api.instance.dio.delete(
         '/conversations/$conversationId/messages/${message['id']}',
       );
       if (!mounted) return;
-      setState(
-        () => messages.removeWhere((item) => item['id'] == message['id']),
-      );
+      _upsertMessage(Map<String, dynamic>.from(response.data as Map));
       snack(context, 'Message deleted.');
     } on DioException catch (e) {
       if (!mounted) return;
@@ -3661,14 +3673,7 @@ class _ChatPageState extends State<ChatPage> {
                 .trim();
             try {
               final item = Map<String, dynamic>.from(jsonDecode(body));
-              if (item['event'] == 'message-deleted' && mounted) {
-                final deletedId = item['messageId'];
-                setState(
-                  () => messages.removeWhere(
-                    (message) => message['id'] == deletedId,
-                  ),
-                );
-              } else if (item['event'] != 'call' && mounted) {
+              if (item['event'] != 'call' && mounted) {
                 _upsertMessage(item);
               }
             } catch (_) {}
@@ -4107,6 +4112,31 @@ class _ChatPageState extends State<ChatPage> {
     return '${sentAt.hour.toString().padLeft(2, '0')}:${sentAt.minute.toString().padLeft(2, '0')}';
   }
 
+  bool _startsChatDay(int index) {
+    if (index <= 0) return true;
+    DateTime? at(int i) =>
+        DateTime.tryParse(messages[i]['createdAt']?.toString() ?? '')
+            ?.toLocal();
+    final current = at(index);
+    final previous = at(index - 1);
+    if (current == null || previous == null) return false;
+    return current.year != previous.year ||
+        current.month != previous.month ||
+        current.day != previous.day;
+  }
+
+  String _chatDayLabel(Map<String, dynamic> message) {
+    final date = DateTime.tryParse(message['createdAt']?.toString() ?? '')
+        ?.toLocal();
+    if (date == null) return 'Messages';
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(date.year, date.month, date.day);
+    if (day == today) return 'Today';
+    if (day == today.subtract(const Duration(days: 1))) return 'Yesterday';
+    return '${date.day}/${date.month}/${date.year}';
+  }
+
   String get _callTime =>
       '${callDuration.inMinutes.remainder(60).toString().padLeft(2, '0')}:${callDuration.inSeconds.remainder(60).toString().padLeft(2, '0')}';
 
@@ -4281,6 +4311,23 @@ class _ChatPageState extends State<ChatPage> {
 
   Widget messageContent(Map<String, dynamic> message) {
     final kind = message['kind']?.toString() ?? 'TEXT';
+    if (message['deleted'] == true) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.delete_outline_rounded, size: 17, color: _appMuted),
+          const SizedBox(width: 7),
+          Text(
+            'This message was deleted',
+            style: TextStyle(
+              color: _appMuted,
+              fontStyle: FontStyle.italic,
+              fontSize: 13,
+            ),
+          ),
+        ],
+      );
+    }
     if (kind == 'IMAGE') {
       final path = message['attachmentUrl']?.toString() ?? '';
       return ChatImageTile(
@@ -4395,7 +4442,7 @@ class _ChatPageState extends State<ChatPage> {
               ),
             ],
             bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(42),
+              preferredSize: const Size.fromHeight(44),
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Column(
@@ -4408,10 +4455,37 @@ class _ChatPageState extends State<ChatPage> {
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.labelMedium,
                     ),
-                    Text(
-                      connected
-                          ? 'Live chat connected'
-                          : 'Connecting to live chat…',
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: (connected ? _appSuccess : _appWarning)
+                            .withValues(alpha: .12),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              connected ? Icons.circle : Icons.sync_rounded,
+                              size: 9,
+                              color: connected ? _appSuccess : _appWarning,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              connected ? 'Connected' : 'Connecting…',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: connected ? _appSuccess : _appWarning,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -4469,126 +4543,259 @@ class _ChatPageState extends State<ChatPage> {
             Expanded(
               child: ListView(
                 controller: scroll,
-                padding: const EdgeInsets.all(12),
-                children: messages.map((m) {
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 18),
+                children: messages.asMap().entries.map((entry) {
+                  final messageIndex = entry.key;
+                  final m = entry.value;
                   final mine =
                       (m['senderId'] as num?)?.toInt() == Api.instance.userId;
-                  final bubbleColor = mine ? _appPrimary : _appSurface;
-                  final bubbleBorder = mine ? _appPrimary : _appOutline;
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
-                    child: Align(
-                      alignment: mine
-                          ? Alignment.centerRight
-                          : Alignment.centerLeft,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: MediaQuery.sizeOf(context).width * .80,
-                        ),
-                        child: GestureDetector(
-                          onLongPress: () {
-                            if (mine || m['kind']?.toString() == 'TEXT') {
-                              unawaited(_showMessageActions(m));
-                            }
-                          },
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: bubbleColor,
-                              border: Border.all(color: bubbleBorder),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: .14),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 3),
+                  final previousSenderId = messageIndex > 0
+                      ? (messages[messageIndex - 1]['senderId'] as num?)
+                            ?.toInt()
+                      : null;
+                  final startsSenderGroup =
+                      messageIndex == 0 ||
+                      previousSenderId != (m['senderId'] as num?)?.toInt() ||
+                      _startsChatDay(messageIndex);
+                  final nextSenderId = messageIndex + 1 < messages.length
+                      ? (messages[messageIndex + 1]['senderId'] as num?)
+                            ?.toInt()
+                      : null;
+                  final endsSenderGroup =
+                      messageIndex + 1 == messages.length ||
+                      nextSenderId != (m['senderId'] as num?)?.toInt() ||
+                      _startsChatDay(messageIndex + 1);
+                  final deleted = m['deleted'] == true;
+                  final bubbleColor = deleted
+                      ? _appSurface.withValues(alpha: .72)
+                      : mine
+                      ? _appPrimary
+                      : _appSurface;
+                  final bubbleBorder = deleted
+                      ? _appMuted.withValues(alpha: .35)
+                      : mine
+                      ? _appPrimary
+                      : _appOutline;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_startsChatDay(messageIndex))
+                        Padding(
+                          padding: EdgeInsets.only(
+                            top: messageIndex == 0 ? 4 : 14,
+                            bottom: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Divider(
+                                  color: _appOutline.withValues(alpha: .7),
+                                  endIndent: 12,
                                 ),
-                              ],
-                              borderRadius: BorderRadius.only(
-                                topLeft: const Radius.circular(18),
-                                topRight: const Radius.circular(18),
-                                bottomLeft: Radius.circular(mine ? 18 : 5),
-                                bottomRight: Radius.circular(mine ? 5 : 18),
                               ),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(13, 9, 10, 6),
-                              child: DefaultTextStyle.merge(
-                                style: TextStyle(
-                                  color: mine ? _appOnPrimary : _appText,
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: _appSurface,
+                                  border: Border.all(
+                                    color: _appOutline.withValues(alpha: .8),
+                                  ),
+                                  borderRadius: BorderRadius.circular(18),
                                 ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (!mine)
-                                      Padding(
-                                        padding: const EdgeInsets.only(
-                                          bottom: 3,
-                                        ),
-                                        child: Text(
-                                          m['senderName']?.toString() ??
-                                              'Participant',
-                                          style: TextStyle(
-                                            color: _appPrimary,
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 5,
+                                  ),
+                                  child: Text(
+                                    _chatDayLabel(m),
+                                    style: TextStyle(
+                                      color: _appMuted,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Divider(
+                                  color: _appOutline.withValues(alpha: .7),
+                                  indent: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      Padding(
+                        padding: EdgeInsets.only(
+                          top: startsSenderGroup ? 5 : 1,
+                          bottom: endsSenderGroup ? 5 : 1,
+                        ),
+                        child: Align(
+                          alignment: mine
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: MediaQuery.sizeOf(context).width * .84,
+                            ),
+                            child: GestureDetector(
+                              onLongPress: () {
+                                if (!deleted &&
+                                    (mine || m['kind']?.toString() == 'TEXT')) {
+                                  unawaited(_showMessageActions(m));
+                                }
+                              },
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: bubbleColor,
+                                  border: Border.all(color: bubbleBorder),
+                                  boxShadow: deleted
+                                      ? const []
+                                      : [
+                                          BoxShadow(
+                                            color: _appPrimary.withValues(
+                                              alpha: mine ? .10 : .04,
+                                            ),
+                                            blurRadius: 13,
+                                            offset: const Offset(0, 4),
                                           ),
-                                        ),
-                                      ),
-                                    messageContent(m),
-                                    const SizedBox(height: 3),
-                                    Align(
-                                      alignment: Alignment.bottomRight,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          if (m['edited'] == true) ...[
-                                            Text(
-                                              'edited',
+                                        ],
+                                  borderRadius: BorderRadius.only(
+                                    topLeft: Radius.circular(
+                                      mine || startsSenderGroup ? 20 : 7,
+                                    ),
+                                    topRight: Radius.circular(
+                                      !mine || startsSenderGroup ? 20 : 7,
+                                    ),
+                                    bottomLeft: Radius.circular(
+                                      mine || endsSenderGroup ? 20 : 7,
+                                    ),
+                                    bottomRight: Radius.circular(
+                                      !mine || endsSenderGroup ? 20 : 7,
+                                    ),
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    14,
+                                    10,
+                                    11,
+                                    8,
+                                  ),
+                                  child: DefaultTextStyle.merge(
+                                    style: TextStyle(
+                                      color: mine ? _appOnPrimary : _appText,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (!mine &&
+                                            !deleted &&
+                                            startsSenderGroup)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              bottom: 3,
+                                            ),
+                                            child: Text(
+                                              m['senderName']?.toString() ??
+                                                  'Participant',
                                               style: TextStyle(
-                                                color: _appMuted,
-                                                fontSize: 10,
-                                                fontStyle: FontStyle.italic,
+                                                color: _appPrimary,
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
                                               ),
                                             ),
-                                            const SizedBox(width: 5),
-                                          ],
-                                          Text(
-                                            _messageTime(m),
-                                            style: TextStyle(
-                                              color: _appMuted,
-                                              fontSize: 10,
-                                            ),
                                           ),
-                                          if (mine) ...[
-                                            const SizedBox(width: 4),
-                                            Icon(
-                                              m['readAt'] == null
-                                                  ? Icons.check
-                                                  : Icons.done_all,
-                                              size: 14,
-                                              color: m['readAt'] == null
-                                                  ? _appText
-                                                  : _appPrimary,
-                                            ),
-                                          ],
-                                        ],
-                                      ),
+                                        messageContent(m),
+                                        const SizedBox(height: 3),
+                                        Align(
+                                          alignment: Alignment.bottomRight,
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              if (m['edited'] == true &&
+                                                  !deleted) ...[
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 2,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: _appPrimary
+                                                        .withValues(alpha: .13),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          7,
+                                                        ),
+                                                  ),
+                                                  child: Text(
+                                                    'Edited',
+                                                    style: TextStyle(
+                                                      color: _appPrimary,
+                                                      fontSize: 9,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 5),
+                                              ],
+                                              Text(
+                                                _messageTime(m),
+                                                style: TextStyle(
+                                                  color: _appMuted,
+                                                  fontSize: 10,
+                                                ),
+                                              ),
+                                              if (mine && !deleted) ...[
+                                                const SizedBox(width: 4),
+                                                Icon(
+                                                  m['readAt'] == null
+                                                      ? Icons.check
+                                                      : Icons.done_all,
+                                                  size: 14,
+                                                  color: m['readAt'] == null
+                                                      ? _appText
+                                                      : _appPrimary,
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   );
                 }).toList(),
               ),
             ),
             SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+              top: false,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                decoration: BoxDecoration(
+                  color: _appBackground,
+                  border: Border(
+                    top: BorderSide(color: _appOutline.withValues(alpha: .6)),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _appBackground.withValues(alpha: .4),
+                      blurRadius: 12,
+                      offset: const Offset(0, -4),
+                    ),
+                  ],
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -4651,17 +4858,43 @@ class _ChatPageState extends State<ChatPage> {
                             child: TextField(
                               controller: input,
                               onSubmitted: (_) => send(),
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 hintText: 'Message',
-                                border: OutlineInputBorder(),
+                                filled: true,
+                                fillColor: _appSurface,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 15,
+                                  vertical: 12,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(24),
+                                  borderSide: BorderSide.none,
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(24),
+                                  borderSide: BorderSide(color: _appOutline),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(24),
+                                  borderSide: BorderSide(
+                                    color: _appPrimary,
+                                    width: 1.4,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                          IconButton(
+                          const SizedBox(width: 4),
+                          IconButton.filled(
+                            tooltip: 'Send message',
                             onPressed: connected && !blockedByMe && !blockedYou
                                 ? send
                                 : null,
-                            icon: const Icon(Icons.send),
+                            style: IconButton.styleFrom(
+                              backgroundColor: _appPrimary,
+                              foregroundColor: _appOnPrimary,
+                            ),
+                            icon: const Icon(Icons.arrow_upward_rounded),
                           ),
                         ],
                       ),
@@ -6869,11 +7102,24 @@ class _ConversationsPageState extends State<ConversationsPage> {
                             ?.toString();
                         final kind = conversation['lastMessageKind']
                             ?.toString();
-                        final preview = kind == 'VOICE'
+                        final preview =
+                            conversation['lastMessageDeleted'] == true
+                            ? 'This message was deleted'
+                            : kind == 'VOICE'
                             ? 'Voice message'
                             : lastMessage?.isNotEmpty == true
                             ? lastMessage!
                             : 'Start a conversation';
+                        final previewIcon =
+                            conversation['lastMessageDeleted'] == true
+                            ? Icons.delete_outline_rounded
+                            : kind == 'VOICE'
+                            ? Icons.mic_none_rounded
+                            : kind == 'IMAGE'
+                            ? Icons.image_outlined
+                            : kind == 'LOCATION'
+                            ? Icons.place_outlined
+                            : Icons.chat_bubble_outline_rounded;
                         return Card(
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
@@ -6989,16 +7235,18 @@ class _ConversationsPageState extends State<ConversationsPage> {
                                         const SizedBox(height: 7),
                                         Row(
                                           children: [
-                                            if (kind == 'VOICE') ...[
-                                              Icon(
-                                                Icons.mic_none_rounded,
-                                                size: 14,
-                                                color: unread > 0
-                                                    ? _appPrimary
-                                                    : _appMuted,
-                                              ),
-                                              const SizedBox(width: 5),
-                                            ],
+                                            Icon(
+                                              previewIcon,
+                                              size: 15,
+                                              color:
+                                                  conversation['lastMessageDeleted'] ==
+                                                      true
+                                                  ? _appMuted
+                                                  : unread > 0
+                                                  ? _appPrimary
+                                                  : _appMuted,
+                                            ),
+                                            const SizedBox(width: 6),
                                             Expanded(
                                               child: Text(
                                                 preview,
@@ -7009,6 +7257,11 @@ class _ConversationsPageState extends State<ConversationsPage> {
                                                   color: unread > 0
                                                       ? _appText
                                                       : _appMuted,
+                                                  fontStyle:
+                                                      conversation['lastMessageDeleted'] ==
+                                                          true
+                                                      ? FontStyle.italic
+                                                      : FontStyle.normal,
                                                   fontWeight: unread > 0
                                                       ? FontWeight.w700
                                                       : FontWeight.w400,
