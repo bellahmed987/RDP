@@ -17,6 +17,8 @@ public final class ApiDtos {
                                   @Size(max = 120) String answer1, @Size(max = 120) String answer2,
                                   @Size(max = 120) String answer3, @Size(max = 120) String answer4) {}
     public record LoginRequest(@NotBlank String username, @NotBlank String password) {}
+    public record ListingDraftRequest(@NotBlank @Size(max = 1000) String description) {}
+    public record ListingDraftView(String title, DonationCategory category, String description, Integer quantity) {}
     public record SecurityAnswersInput(@NotBlank String currentPassword,
                                        @NotBlank @Size(max = 120) String answer1,
                                        @NotBlank @Size(max = 120) String answer2,

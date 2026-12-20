@@ -15,7 +15,15 @@ import org.springframework.web.multipart.MultipartFile;
 public class DonationController {
     private final DonationService donations;
     private final ImageStorageService images;
-    public DonationController(DonationService donations, ImageStorageService images) { this.donations = donations; this.images = images; }
+    private final ListingDraftService drafts;
+    public DonationController(DonationService donations, ImageStorageService images, ListingDraftService drafts) {
+        this.donations = donations; this.images = images; this.drafts = drafts;
+    }
+
+    @PostMapping("/draft") @PreAuthorize("hasRole('DONOR')")
+    public ListingDraftView draft(@Valid @RequestBody ListingDraftRequest input) {
+        return drafts.generate(input.description());
+    }
 
     @GetMapping
     public PageView<DonationView> discover(Authentication auth, @RequestParam(required = false) String q,

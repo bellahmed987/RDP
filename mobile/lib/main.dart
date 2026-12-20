@@ -2960,6 +2960,7 @@ class _DonationFormState extends State<DonationForm> {
   final title = TextEditingController(),
       description = TextEditingController(),
       qty = TextEditingController(text: '1'),
+      aiPrompt = TextEditingController(),
       address = TextEditingController(),
       city = TextEditingController();
   final ImagePicker imagePicker = ImagePicker();
@@ -2968,8 +2969,20 @@ class _DonationFormState extends State<DonationForm> {
   ll.LatLng? pickupLocation;
   String cat = 'FOOD', condition = 'GOOD';
   bool busy = false;
+  bool generating = false;
   int? createdDonationId;
   bool get isEditing => widget.donation != null;
+
+  @override
+  void dispose() {
+    title.dispose();
+    description.dispose();
+    qty.dispose();
+    aiPrompt.dispose();
+    address.dispose();
+    city.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -2992,12 +3005,29 @@ class _DonationFormState extends State<DonationForm> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(
-      createdDonationId != null
-          ? 'Finish photo upload'
-          : isEditing
-          ? 'Edit listing'
-          : 'Share a resource',
+    title: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          createdDonationId != null
+              ? 'Finish photo upload'
+              : isEditing
+              ? 'Edit listing'
+              : 'Share a resource',
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+        if (!isEditing && createdDonationId == null) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Help someone nearby by sharing something useful.',
+            style: TextStyle(
+              color: _appMuted,
+              fontSize: 12,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+        ],
+      ],
     ),
     content: SizedBox(
       width: 420,
@@ -3005,46 +3035,98 @@ class _DonationFormState extends State<DonationForm> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(
-              controller: title,
-              decoration: const InputDecoration(labelText: 'Title'),
-            ),
-            DropdownButtonFormField(
-              initialValue: cat,
-              items: donationCategories
-                  .map(
-                    (x) => DropdownMenuItem(value: x, child: Text(pretty(x))),
-                  )
-                  .toList(),
-              onChanged: (v) => setState(() => cat = v!),
-            ),
-            TextField(
-              controller: description,
-              maxLines: 3,
-              decoration: const InputDecoration(labelText: 'Description'),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Product photos (${(widget.donation?['imageUrls'] as List? ?? []).length + photos.length}/5)',
+            if (!isEditing) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: _appPrimary.withValues(alpha: .08),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: _appPrimary.withValues(alpha: .28)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.auto_awesome_rounded,
+                          color: _appPrimary,
+                          size: 19,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Generate with AI',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: busy || generating
+                              ? null
+                              : generateListingDraft,
+                          child: Text(generating ? 'Thinking…' : 'Suggest'),
+                        ),
+                      ],
+                    ),
+                    TextField(
+                      controller: aiPrompt,
+                      minLines: 1,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        hintText: 'Briefly describe what you are donating',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Suggestions fill the form; review or edit them before posting.',
+                      style: TextStyle(fontSize: 11, color: _appMuted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            _sectionCard(
+              'Item details',
+              'Give your donation a clear title and useful details.',
+              [
+                TextField(
+                  controller: title,
+                  decoration: const InputDecoration(
+                    labelText: 'Listing title',
+                    hintText: 'e.g. Children’s winter jackets',
                   ),
                 ),
-                TextButton.icon(
-                  onPressed:
-                      busy ||
-                          createdDonationId != null ||
-                          photos.length +
-                                  (widget.donation?['imageUrls'] as List? ?? [])
-                                      .length >=
-                              5
-                      ? null
-                      : pickPhotos,
-                  icon: const Icon(Icons.add_photo_alternate_outlined),
-                  label: const Text('Add photos'),
+                DropdownButtonFormField(
+                  initialValue: cat,
+                  decoration: const InputDecoration(labelText: 'Category'),
+                  items: donationCategories
+                      .map(
+                        (x) =>
+                            DropdownMenuItem(value: x, child: Text(pretty(x))),
+                      )
+                      .toList(),
+                  onChanged: (v) => setState(() => cat = v!),
+                ),
+                TextField(
+                  controller: description,
+                  minLines: 3,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                    labelText: 'Description',
+                    hintText:
+                        'Describe the item and how it could help someone.',
+                    alignLabelWithHint: true,
+                  ),
                 ),
               ],
+            ),
+            _sectionCard(
+              'Photos',
+              'Add up to five clear photos so people know what to expect.',
+              [_photoUploadArea()],
             ),
             if (photos.isNotEmpty)
               Wrap(
@@ -3069,6 +3151,7 @@ class _DonationFormState extends State<DonationForm> {
                   );
                 }),
               ),
+            const SizedBox(height: 10),
             const Align(
               alignment: Alignment.centerLeft,
               child: Text(
@@ -3076,49 +3159,58 @@ class _DonationFormState extends State<DonationForm> {
                 style: TextStyle(fontSize: 12),
               ),
             ),
-            TextField(
-              controller: qty,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Quantity'),
-            ),
-            DropdownButtonFormField(
-              initialValue: condition,
-              items: const ['NEW', 'LIKE_NEW', 'GOOD', 'FAIR', 'NEEDS_REPAIR']
-                  .map(
-                    (x) => DropdownMenuItem(value: x, child: Text(pretty(x))),
-                  )
-                  .toList(),
-              onChanged: (v) => setState(() => condition = v!),
-            ),
-            TextField(
-              controller: address,
-              decoration: const InputDecoration(labelText: 'Pickup address'),
-            ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                onPressed: busy || createdDonationId != null
-                    ? null
-                    : choosePickupLocation,
-                icon: const Icon(Icons.place_outlined),
-                label: Text(
-                  pickupLocation == null
-                      ? 'Choose pickup point on map'
-                      : 'Pickup point selected',
+            const SizedBox(height: 10),
+            _sectionCard('Quantity and condition', null, [
+              TextField(
+                controller: qty,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Quantity available',
                 ),
               ),
-            ),
-            if (!MapTilerMap.enabled)
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Configure MAPTILER_API_KEY in mobile/maptiler.env.json to select a pin.',
-                  style: TextStyle(fontSize: 12),
-                ),
+              DropdownButtonFormField(
+                initialValue: condition,
+                decoration: const InputDecoration(labelText: 'Item condition'),
+                items: const ['NEW', 'LIKE_NEW', 'GOOD', 'FAIR', 'NEEDS_REPAIR']
+                    .map(
+                      (x) => DropdownMenuItem(value: x, child: Text(pretty(x))),
+                    )
+                    .toList(),
+                onChanged: (v) => setState(() => condition = v!),
               ),
-            TextField(
-              controller: city,
-              decoration: const InputDecoration(labelText: 'City'),
+            ]),
+            _sectionCard(
+              'Pickup details',
+              'Choose where the recipient can collect it.',
+              [
+                TextField(
+                  controller: address,
+                  decoration: const InputDecoration(
+                    labelText: 'Pickup address',
+                    hintText: 'Street, area, or nearby landmark',
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy || createdDonationId != null
+                      ? null
+                      : choosePickupLocation,
+                  icon: const Icon(Icons.place_outlined),
+                  label: Text(
+                    pickupLocation == null
+                        ? 'Choose on map'
+                        : 'Pickup point selected',
+                  ),
+                ),
+                if (!MapTilerMap.enabled)
+                  Text(
+                    'Configure MAPTILER_API_KEY in mobile/maptiler.env.json to select a map pin.',
+                    style: TextStyle(fontSize: 12, color: _appMuted),
+                  ),
+                TextField(
+                  controller: city,
+                  decoration: const InputDecoration(labelText: 'City'),
+                ),
+              ],
             ),
           ],
         ),
@@ -3143,6 +3235,108 @@ class _DonationFormState extends State<DonationForm> {
       ),
     ],
   );
+
+  Widget _sectionCard(String title, String? subtitle, List<Widget> children) =>
+      Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: _appSurface.withValues(alpha: .52),
+          border: Border.all(color: _appOutline.withValues(alpha: .65)),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+            if (subtitle != null) ...[
+              const SizedBox(height: 3),
+              Text(subtitle, style: TextStyle(color: _appMuted, fontSize: 11)),
+            ],
+            const SizedBox(height: 10),
+            ...children.map(
+              (child) =>
+                  Padding(padding: const EdgeInsets.only(top: 8), child: child),
+            ),
+          ],
+        ),
+      );
+
+  Widget _photoUploadArea() {
+    final count =
+        (widget.donation?['imageUrls'] as List? ?? []).length + photos.length;
+    final canAdd = !busy && createdDonationId == null && count < 5;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+      decoration: BoxDecoration(
+        color: _appSurface.withValues(alpha: .55),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _appOutline.withValues(alpha: .8)),
+      ),
+      child: Column(
+        children: [
+          Icon(
+            Icons.add_photo_alternate_outlined,
+            color: _appPrimary,
+            size: 28,
+          ),
+          const SizedBox(height: 5),
+          Text(
+            '$count of 5 photos added',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'PNG or JPEG · up to 8 MB each',
+            style: TextStyle(color: _appMuted, fontSize: 11),
+          ),
+          const SizedBox(height: 7),
+          OutlinedButton(
+            onPressed: canAdd ? pickPhotos : null,
+            child: const Text('Choose photos'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> generateListingDraft() async {
+    final prompt = aiPrompt.text.trim();
+    if (prompt.isEmpty) {
+      snack(context, 'Describe the item first.');
+      return;
+    }
+    setState(() => generating = true);
+    try {
+      final response = await Api.instance.dio.post(
+        '/donations/draft',
+        data: {'description': prompt},
+      );
+      if (!mounted) return;
+      final draft = Map<String, dynamic>.from(response.data as Map);
+      title.text = draft['title']?.toString() ?? '';
+      cat = donationCategories.contains(draft['category'])
+          ? draft['category'] as String
+          : 'OTHER';
+      description.text = draft['description']?.toString() ?? prompt;
+      qty.text = (draft['quantity'] ?? 1).toString();
+      snack(context, 'AI suggestions added. Review them before posting.');
+    } on DioException catch (e) {
+      if (mounted) {
+        snack(
+          context,
+          e.response?.data?['message']?.toString() ?? 'Could not generate suggestions. You can still fill in the form manually.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => generating = false);
+    }
+  }
 
   Future<void> choosePickupLocation() async {
     if (!MapTilerMap.enabled) {
