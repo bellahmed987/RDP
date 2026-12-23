@@ -460,6 +460,7 @@ class Gate extends StatefulWidget {
 
 class _GateState extends State<Gate> {
   Map<String, dynamic>? user;
+  String? sessionNotice;
   bool loading = true;
   @override
   void initState() {
@@ -473,6 +474,11 @@ class _GateState extends State<Gate> {
       user = await Api.instance.me().timeout(const Duration(seconds: 6));
       Api.instance.role = user?['role']?.toString();
       Api.instance.userId = (user?['id'] as num?)?.toInt();
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 403 && error.response?.data is Map) {
+        sessionNotice = error.response?.data['message']?.toString();
+      }
+      await Api.instance.setToken(null);
     } catch (_) {
       await Api.instance.setToken(null);
     }
@@ -495,7 +501,7 @@ class _GateState extends State<Gate> {
   Widget build(BuildContext context) => loading
       ? const _StartupScreen()
       : user == null
-      ? AuthScreen(onSignedIn: signedIn)
+      ? AuthScreen(onSignedIn: signedIn, sessionNotice: sessionNotice)
       : Home(user: user!, onSignOut: signOut);
 }
 
@@ -547,8 +553,9 @@ class _AuthGlow extends StatelessWidget {
 }
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, required this.onSignedIn});
+  const AuthScreen({super.key, required this.onSignedIn, this.sessionNotice});
   final ValueChanged<Map<String, dynamic>> onSignedIn;
+  final String? sessionNotice;
   @override
   State<AuthScreen> createState() => _AuthScreenState();
 }
@@ -566,6 +573,12 @@ class _AuthScreenState extends State<AuthScreen> {
       accountCreated = false,
       passwordVisible = false;
   String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    error = widget.sessionNotice;
+  }
 
   bool validateAccountDetails() {
     final user = username.text.trim();
@@ -6219,6 +6232,19 @@ class _DonationRoutePageState extends State<DonationRoutePage> {
                                             mainAxisAlignment:
                                                 MainAxisAlignment.center,
                                             children: [
+                                              Text(
+                                                'Route ${index + 1}',
+                                                style: TextStyle(
+                                                  color: selected
+                                                      ? _appOnPrimary
+                                                      : Theme.of(context)
+                                                            .colorScheme
+                                                            .onSurfaceVariant,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 5),
                                               Row(
                                                 children: [
                                                   Icon(
@@ -6235,7 +6261,7 @@ class _DonationRoutePageState extends State<DonationRoutePage> {
                                                   const SizedBox(width: 6),
                                                   Text(
                                                     seconds == null
-                                                        ? 'Route ${index + 1}'
+                                                        ? 'Time unavailable'
                                                         : '${(seconds / 60).ceil()} min',
                                                     style: TextStyle(
                                                       fontWeight:
@@ -10022,7 +10048,12 @@ class _AdminReportsPageState extends State<AdminReportsPage> {
       );
       if (mounted) {
         snack(context, 'Report marked ${pretty(status).toLowerCase()}.');
-        setState(() => future = load());
+        setState(() {
+          // Keep the changed report visible in this section after it leaves
+          // the currently selected status filter.
+          statusFilter = 'ALL';
+          future = load();
+        });
       }
     } on DioException catch (error) {
       if (mounted) {

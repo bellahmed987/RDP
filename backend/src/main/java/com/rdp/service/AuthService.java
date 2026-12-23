@@ -55,6 +55,10 @@ public class AuthService {
         AppUser user = users.findByUsernameIgnoreCase(identifier).orElseGet(() ->
                 users.findByEmailIgnoreCase(identifier).orElseThrow(() ->
                         new ApiException(HttpStatus.UNAUTHORIZED, "Username or password is incorrect.")));
+        if (user.getStatus() == AccountStatus.BANNED)
+            throw new ApiException(HttpStatus.FORBIDDEN, "This account is permanently banned. You cannot sign in.");
+        if (user.getStatus() == AccountStatus.SUSPENDED)
+            throw new ApiException(HttpStatus.FORBIDDEN, "This account is suspended. You cannot sign in right now.");
         try {
             authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(user.getEmail(), input.password()));
         } catch (AuthenticationException ex) {

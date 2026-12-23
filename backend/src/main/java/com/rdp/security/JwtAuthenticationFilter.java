@@ -26,6 +26,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     var authentication = new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
                     authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                     SecurityContextHolder.getContext().setAuthentication(authentication);
+                } else {
+                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    response.setContentType("application/json;charset=UTF-8");
+                    String message = users.accountStatus(user.getUsername()) == com.rdp.entity.AccountStatus.BANNED
+                            ? "Your account is banned. Sign out and use another account, or contact support."
+                            : "Your account is suspended. Sign out and use another account, or contact support.";
+                    response.getWriter().write("{\"message\":\"" + message + "\"}");
+                    return;
                 }
             } catch (JwtException | IllegalArgumentException | org.springframework.security.core.userdetails.UsernameNotFoundException ignored) {
                 SecurityContextHolder.clearContext();

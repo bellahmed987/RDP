@@ -14,4 +14,8 @@ public class RdpUserDetailsService implements UserDetailsService {
         return User.withUsername(user.getEmail()).password(user.getPasswordHash()).roles(user.getRole().name())
                 .disabled(user.getStatus() != com.rdp.entity.AccountStatus.ACTIVE).build();
     }
+    public com.rdp.entity.AccountStatus accountStatus(String email) {
+        return users.findByEmailIgnoreCase(email).map(AppUser::getStatus)
+                .orElse(com.rdp.entity.AccountStatus.ACTIVE);
+    }
 }
